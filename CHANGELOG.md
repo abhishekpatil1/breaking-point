@@ -8,6 +8,7 @@ Update `[Unreleased]` in the same branch/PR as any user-visible change.
 ## [Unreleased]
 
 ### Added
+- `crates/torr-expr` compile-once CEL assertion and extraction engine exposing `{ res, vars, env }` and `regex`/`size`/`contains` helpers without leaking runtime CEL types.
 - `crates/torr-testbench` deterministic HTTP calibration server (`axum`) with configurable base latency and periodic stall injection.
 - Open-loop arrival-rate load executor (`torr load --rate <RPS> [--max-vus <N>]`, `constant-arrival-rate`) with coordinated-omission (`done - intended_start`) accounting, generator Trust Score (`green`/`amber`/`red`), and `co_accuracy` calibration tests.
 - `crates/torr-metrics` HDR histogram wrapper (`LatencyHistogram`, additive merging, `LoadSummary` JSON output).

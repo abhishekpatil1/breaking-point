@@ -1,0 +1,16 @@
+[package]
+name = "torr-expr"
+description = "CEL expression compilation, assertion, and extraction engine for Torr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cel.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
