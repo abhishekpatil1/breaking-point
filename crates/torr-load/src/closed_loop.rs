@@ -1,10 +1,11 @@
 //! Closed-loop (`constant-vus`) load executor.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
+use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use torr_metrics::{LoadSummary, MetricsCollector, RequestSample};
 use torr_spec::ResolvedRequest;
@@ -12,8 +13,10 @@ use torr_spec::ResolvedRequest;
 use crate::config::ClosedLoopConfig;
 use crate::error::LoadError;
 use crate::request::{PreparedRequest, build_http_client, execute_prepared};
+use crate::snapshot::{LoadSnapshot, ProgressTracker};
 
 const SAMPLE_CHANNEL_CAPACITY: usize = 4096;
+const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Executes a closed-loop load test with `config.vus` concurrent virtual users.
 ///
@@ -22,6 +25,16 @@ pub async fn run_closed_loop(
     request: Arc<ResolvedRequest>,
     config: ClosedLoopConfig,
     cancel: CancellationToken,
+) -> Result<LoadSummary, LoadError> {
+    run_closed_loop_with_progress(request, config, cancel, None).await
+}
+
+/// Executes a closed-loop load test and optionally publishes periodic [`LoadSnapshot`] updates.
+pub async fn run_closed_loop_with_progress(
+    request: Arc<ResolvedRequest>,
+    config: ClosedLoopConfig,
+    cancel: CancellationToken,
+    progress_tx: Option<watch::Sender<Option<LoadSnapshot>>>,
 ) -> Result<LoadSummary, LoadError> {
     config.validate()?;
 
@@ -33,15 +46,39 @@ pub async fn run_closed_loop(
     )?;
 
     let (tx, mut rx) = mpsc::channel::<RequestSample>(SAMPLE_CHANNEL_CAPACITY);
+    let run_started = Instant::now();
+    let target_duration = config.duration;
+
     let aggregator = tokio::spawn(async move {
         let mut collector = MetricsCollector::new()?;
-        while let Some(sample) = rx.recv().await {
-            collector.record_sample(sample)?;
+        if let Some(progress) = progress_tx {
+            let mut tracker = ProgressTracker::new(run_started, target_duration, false);
+            let mut ticker = tokio::time::interval(SNAPSHOT_INTERVAL);
+            ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    maybe_sample = rx.recv() => {
+                        match maybe_sample {
+                            Some(sample) => collector.record_sample(sample)?,
+                            None => break,
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        let snapshot = tracker.build_snapshot(&collector);
+                        progress.send_replace(Some(snapshot));
+                    }
+                }
+            }
+            let final_snapshot = tracker.build_snapshot(&collector);
+            progress.send_replace(Some(final_snapshot));
+        } else {
+            while let Some(sample) = rx.recv().await {
+                collector.record_sample(sample)?;
+            }
         }
         Ok::<MetricsCollector, torr_metrics::MetricsError>(collector)
     });
 
-    let run_started = Instant::now();
     let deadline = tokio::time::Instant::now() + config.duration;
     let mut workers = JoinSet::new();
 

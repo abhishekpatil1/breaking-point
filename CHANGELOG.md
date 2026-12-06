@@ -8,6 +8,10 @@ Update `[Unreleased]` in the same branch/PR as any user-visible change.
 ## [Unreleased]
 
 ### Added
+- Live `ratatui` terminal dashboard during interactive `torr load` runs (`LoadSnapshot` progress updates, throughput sparkline, latency quantiles, status breakdown, and live Trust Score) with automatic disable on non-TTY / `--json` / `--no-tui`.
+- Multi-step flow specs (`*.flow.yaml` in `crates/torr-spec`), `with:` request overrides, response variable `extract:` propagation, and CEL assertion execution in `torr run`.
+- `GET`/`POST /echo` inspection endpoint in `crates/torr-testbench` and sample multi-step workflow `examples/demo/flows/httpbin-chain.flow.yaml`.
+- `crates/torr-expr` compile-once CEL assertion and extraction engine exposing `{ res, vars, env }` and `regex`/`size`/`contains` helpers without leaking runtime CEL types.
 - `crates/torr-testbench` deterministic HTTP calibration server (`axum`) with configurable base latency and periodic stall injection.
 - Open-loop arrival-rate load executor (`torr load --rate <RPS> [--max-vus <N>]`, `constant-arrival-rate`) with coordinated-omission (`done - intended_start`) accounting, generator Trust Score (`green`/`amber`/`red`), and `co_accuracy` calibration tests.
 - `crates/torr-metrics` HDR histogram wrapper (`LatencyHistogram`, additive merging, `LoadSummary` JSON output).

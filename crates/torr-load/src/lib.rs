@@ -7,12 +7,14 @@ pub mod config;
 pub mod error;
 pub mod open_loop;
 pub mod request;
+pub mod snapshot;
 
-pub use closed_loop::run_closed_loop;
+pub use closed_loop::{run_closed_loop, run_closed_loop_with_progress};
 pub use config::{ClosedLoopConfig, OpenLoopConfig};
 pub use error::LoadError;
-pub use open_loop::run_open_loop;
+pub use open_loop::{run_open_loop, run_open_loop_with_progress};
 pub use request::{PreparedRequest, build_http_client, execute_prepared};
+pub use snapshot::LoadSnapshot;
 
 #[cfg(test)]
 mod tests {
@@ -118,6 +120,34 @@ mod tests {
         .unwrap();
 
         assert!(cancelled.duration_secs < 2.0);
+        stop.store(true, Ordering::Relaxed);
+    }
+
+    #[tokio::test]
+    async fn closed_loop_publishes_progress_snapshots() {
+        let (addr, stop) = spawn_mock_http_server().await;
+        let req = loopback_get_request(addr);
+        let (tx, rx) = tokio::sync::watch::channel(None);
+
+        let summary = run_closed_loop_with_progress(
+            req,
+            ClosedLoopConfig {
+                vus: 2,
+                duration: Duration::from_millis(450),
+                graceful_stop: Duration::from_millis(300),
+            },
+            CancellationToken::new(),
+            Some(tx),
+        )
+        .await
+        .unwrap();
+
+        let _ = rx.has_changed();
+        let last = rx.borrow().clone().expect("expected final LoadSnapshot");
+        assert_eq!(last.target_duration, Duration::from_millis(450));
+        assert_eq!(last.summary.total, summary.total);
+        assert!(last.recent_rps >= 0.0);
+
         stop.store(true, Ordering::Relaxed);
     }
 }

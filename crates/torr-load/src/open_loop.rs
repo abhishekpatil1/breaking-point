@@ -3,8 +3,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
+use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use torr_metrics::{LoadSummary, MetricsCollector, RequestSample, TrustInputs, evaluate_trust};
 use torr_spec::ResolvedRequest;
@@ -12,8 +13,10 @@ use torr_spec::ResolvedRequest;
 use crate::config::OpenLoopConfig;
 use crate::error::LoadError;
 use crate::request::{PreparedRequest, build_http_client, execute_prepared};
+use crate::snapshot::{LoadSnapshot, ProgressTracker};
 
 const EVENT_CHANNEL_CAPACITY: usize = 16384;
+const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(200);
 // Windows defaults to a 15.625 ms system timer tick unless another process raises
 // timer resolution; wake early enough to absorb one OS tick before yield/spin pacing.
 #[cfg(windows)]
@@ -37,6 +40,17 @@ pub async fn run_open_loop(
     config: OpenLoopConfig,
     cancel: CancellationToken,
 ) -> Result<LoadSummary, LoadError> {
+    run_open_loop_with_progress(request, config, cancel, None).await
+}
+
+/// Executes an open-loop constant-arrival-rate load test and optionally publishes periodic
+/// [`LoadSnapshot`] updates with live Trust Score grading.
+pub async fn run_open_loop_with_progress(
+    request: Arc<ResolvedRequest>,
+    config: OpenLoopConfig,
+    cancel: CancellationToken,
+    progress_tx: Option<watch::Sender<Option<LoadSnapshot>>>,
+) -> Result<LoadSummary, LoadError> {
     config.validate()?;
 
     let prepared = Arc::new(PreparedRequest::from_resolved(&request)?);
@@ -46,13 +60,40 @@ pub async fn run_open_loop(
         config.max_vus as usize,
     )?;
 
+    let tokio_t0 = tokio::time::Instant::now();
+    let std_t0 = tokio_t0.into_std();
+    let target_duration = config.duration;
+
     let (tx, mut rx) = mpsc::channel::<LoadEvent>(EVENT_CHANNEL_CAPACITY);
     let aggregator = tokio::spawn(async move {
         let mut collector = MetricsCollector::new()?;
-        while let Some(event) = rx.recv().await {
-            match event {
-                LoadEvent::Sample(sample) => collector.record_sample(sample)?,
-                LoadEvent::Dropped => collector.record_drop(),
+        if let Some(progress) = progress_tx {
+            let mut tracker = ProgressTracker::new(std_t0, target_duration, true);
+            let mut ticker = tokio::time::interval(SNAPSHOT_INTERVAL);
+            ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    maybe_event = rx.recv() => {
+                        match maybe_event {
+                            Some(LoadEvent::Sample(sample)) => collector.record_sample(sample)?,
+                            Some(LoadEvent::Dropped) => collector.record_drop(),
+                            None => break,
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        let snapshot = tracker.build_snapshot(&collector);
+                        progress.send_replace(Some(snapshot));
+                    }
+                }
+            }
+            let final_snapshot = tracker.build_snapshot(&collector);
+            progress.send_replace(Some(final_snapshot));
+        } else {
+            while let Some(event) = rx.recv().await {
+                match event {
+                    LoadEvent::Sample(sample) => collector.record_sample(sample)?,
+                    LoadEvent::Dropped => collector.record_drop(),
+                }
             }
         }
         Ok::<MetricsCollector, torr_metrics::MetricsError>(collector)
@@ -61,8 +102,6 @@ pub async fn run_open_loop(
     let semaphore = Arc::new(Semaphore::new(config.max_vus as usize));
     let mut in_flight = JoinSet::new();
 
-    let tokio_t0 = tokio::time::Instant::now();
-    let std_t0 = tokio_t0.into_std();
     let deadline = tokio_t0 + config.duration;
 
     let mut index: u64 = 0;
