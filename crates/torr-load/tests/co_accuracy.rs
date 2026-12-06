@@ -85,7 +85,9 @@ async fn open_loop_captures_periodic_stalls_while_closed_loop_omits_them() {
     );
 
     assert_eq!(closed.errors, 0);
-    assert!(closed.total >= 150, "closed total={}", closed.total);
+    // On Windows' default 15.6 ms timer tick, a 5 ms server sleep rounds up to ~15.6 ms
+    // (~145–155 reqs in 2.5 s with 1 VU), whereas 1 ms timers yield ~400+ reqs.
+    assert!(closed.total >= 100, "closed total={}", closed.total);
     assert!(
         closed.latency_ms.p99 < 50.0,
         "closed-loop p99 unexpectedly high: {:.2}ms",

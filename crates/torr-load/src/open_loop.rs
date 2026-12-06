@@ -14,6 +14,11 @@ use crate::error::LoadError;
 use crate::request::{PreparedRequest, build_http_client, execute_prepared};
 
 const EVENT_CHANNEL_CAPACITY: usize = 16384;
+// Windows defaults to a 15.625 ms system timer tick unless another process raises
+// timer resolution; wake early enough to absorb one OS tick before yield/spin pacing.
+#[cfg(windows)]
+const COARSE_SLEEP_LEAD: Duration = Duration::from_millis(17);
+#[cfg(not(windows))]
 const COARSE_SLEEP_LEAD: Duration = Duration::from_millis(2);
 const YIELD_LEAD: Duration = Duration::from_micros(250);
 
