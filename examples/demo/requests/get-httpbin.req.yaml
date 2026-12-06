@@ -1,0 +1,19 @@
+torr: "0.1"
+kind: request
+name: Get httpbin
+tags:
+  - smoke
+  - demo
+http:
+  method: GET
+  url: "{{ baseUrl }}/get"
+  headers:
+    X-Test: "{{ demoTag }}"
+assert:
+  - status: 200
+  - header:
+      content-type:
+        contains: application/json
+  - body:
+      "$.headers.X-Test":
+        equals: "torr"

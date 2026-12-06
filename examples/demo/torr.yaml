@@ -1,0 +1,9 @@
+torr: "0.1"
+kind: workspace
+name: demo
+defaultEnvironment: local
+defaults:
+  timeout: 10s
+  followRedirects: true
+  headers:
+    User-Agent: "torr/0.1.0"

@@ -1,0 +1,19 @@
+[package]
+name = "torr-spec"
+description = "Declarative YAML spec AST, loader, validation, and template resolution for Torr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+humantime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+thiserror.workspace = true

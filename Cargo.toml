@@ -1,17 +1,29 @@
-[package]
-name = "torr"
+[workspace]
+resolver = "3"
+members = [
+    "crates/torr-spec",
+    "bins/torr",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Stage 1 learning starter: torr send CLI HTTP client"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/abhishekpatil1/torr"
 
-[dependencies]
-# Easy-mode error handling: lets any function return `anyhow::Result<T>` and use `?`
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
 anyhow = "1"
-# CLI argument parser: turns Rust structs/enums into `--help` and flags automatically
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
-# Ergonomic async HTTP client (we'll upgrade to raw `hyper` in Stage 8!)
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"] }
-# Pretty-printing JSON responses
+humantime = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Async runtime (runs `async fn main()`)
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde_yaml_ng = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+torr-spec = { path = "crates/torr-spec" }

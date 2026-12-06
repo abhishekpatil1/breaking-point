@@ -8,9 +8,13 @@ Update `[Unreleased]` in the same branch/PR as any user-visible change.
 ## [Unreleased]
 
 ### Added
+- Cargo workspace layout with `crates/torr-spec` (`torr.yaml`, `*.env.yaml`, `*.req.yaml`, `*.load.yaml`, strict `deny_unknown_fields` + `x-*` preservation, layered `{{ var }}` & `secret://env/` resolution) and `bins/torr`.
+- Declarative functional execution command `torr run <file.req.yaml> [--env <name>] [--var KEY=VALUE] [--json]` with status, header, JSONPath body, and expression assertions.
+- Demo workspace under `examples/demo/`.
 - Git tracking workflow: `.gitmessage` commit template, `CONTRIBUTING.md`, `AGENTS.md`, and `.github/pull_request_template.md`.
 
 ### Changed
+- Converted root package into a production Cargo workspace (`bins/torr`, `crates/torr-spec`) and removed Stage 1 tutorial placeholders.
 
 ### Fixed
 
