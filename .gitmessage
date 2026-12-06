@@ -1,0 +1,11 @@
+# <type>(<scope>): <imperative summary, <= 72 chars>
+#
+# Types: feat | fix | refactor | perf | test | docs | chore | ci
+# Scopes: cli | spec | fmt | expr | runner | load | metrics | mcp | ui | server | docs | ci
+#
+# - Why this change was made
+# - Key behavioral or structural changes
+#
+# Stage: <1-8>
+# Ref: <optional doc/spec path or issue, e.g. docs/04-spec.md>
+# Agent: <optional, e.g. neon or neon (worker: qwen3.5:9b); omit for human-only>
