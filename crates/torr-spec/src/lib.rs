@@ -11,13 +11,14 @@ pub mod vars;
 pub use duration::DurationSpec;
 pub use error::SpecError;
 pub use loader::{
-    find_workspace_root, load_env, load_load_spec, load_request, load_workspace, parse_env_str,
-    parse_load_spec_str, parse_request_str, parse_workspace_str,
+    find_workspace_root, load_env, load_flow, load_load_spec, load_request, load_workspace,
+    parse_env_str, parse_flow_str, parse_load_spec_str, parse_request_str, parse_workspace_str,
 };
 pub use types::{
     ApiKeyLocation, AssertionSpec, AuthSpec, BodyAssertion, BodySpec, EnvSpec, ExecutorSpec,
-    FieldMatcher, HeaderAssertion, HttpRequestSpec, LoadSpec, MatcherCondition, RequestOptions,
-    RequestSpec, ScenarioSpec, StatusAssertion, WorkspaceDefaults, WorkspaceSpec,
+    FieldMatcher, FlowSpec, FlowStepSpec, HeaderAssertion, HttpRequestSpec, InlineRequestSpec,
+    LoadSpec, MatcherCondition, RequestOptions, RequestSpec, ScenarioSpec, StatusAssertion,
+    WorkspaceDefaults, WorkspaceSpec,
 };
 pub use vars::{ResolvedBody, ResolvedRequest, VarResolver, resolve_secret_uri};
 
@@ -289,6 +290,175 @@ executor:
                 pre_allocated_vus: Some(25),
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn parses_and_validates_flow_specs() {
+        let yaml = r#"
+torr: "0.1"
+kind: flow
+name: Signup and order
+description: Two-step flow
+tags: [e2e]
+x-owner: platform
+vars:
+  qty: 2
+steps:
+  - id: step_one
+    ref: ../requests/one.req.yaml
+    with:
+      body.json.user.email: "{{ email }}"
+      headers.x-custom: "abc"
+    extract:
+      token: res.body.token
+    assert:
+      - res.status == 200
+  - id: step_two
+    request:
+      http:
+        method: POST
+        url: "{{ baseUrl }}/orders"
+        body:
+          json:
+            qty: "{{ qty }}"
+    assert:
+      - status: 201
+"#;
+        let flow = parse_flow_str(yaml, Path::new("chain.flow.yaml")).unwrap();
+        assert_eq!(flow.name, "Signup and order");
+        assert_eq!(flow.extensions.get("x-owner"), Some(&json!("platform")));
+        assert_eq!(flow.vars.get("qty"), Some(&json!(2)));
+        assert_eq!(flow.steps.len(), 2);
+        assert_eq!(flow.steps[0].display_id(0), "step_one");
+        assert!(flow.steps[0].request_ref.is_some());
+        assert!(flow.steps[1].request.is_some());
+
+        let empty_steps = r#"
+torr: "0.1"
+kind: flow
+name: Empty
+steps: []
+"#;
+        assert!(matches!(
+            parse_flow_str(empty_steps, Path::new("f.flow.yaml")),
+            Err(SpecError::Validation { .. })
+        ));
+
+        let both_ref_and_inline = r#"
+torr: "0.1"
+kind: flow
+name: Dual
+steps:
+  - id: bad
+    ref: a.req.yaml
+    request:
+      http:
+        method: GET
+        url: https://example.com
+"#;
+        assert!(matches!(
+            parse_flow_str(both_ref_and_inline, Path::new("f.flow.yaml")),
+            Err(SpecError::Validation { .. })
+        ));
+
+        let dup_ids = r#"
+torr: "0.1"
+kind: flow
+name: Dup IDs
+steps:
+  - id: same
+    ref: a.req.yaml
+  - id: same
+    ref: b.req.yaml
+"#;
+        assert!(matches!(
+            parse_flow_str(dup_ids, Path::new("f.flow.yaml")),
+            Err(SpecError::Validation { .. })
+        ));
+
+        let unknown_field = r#"
+torr: "0.1"
+kind: flow
+name: Unknown
+steps:
+  - id: one
+    ref: a.req.yaml
+    bogus: true
+"#;
+        assert!(matches!(
+            parse_flow_str(unknown_field, Path::new("f.flow.yaml")),
+            Err(SpecError::Yaml { .. })
+        ));
+    }
+
+    #[test]
+    fn applies_with_overrides_and_tracks_typed_vars() {
+        let mut req = parse_request_str(
+            r#"
+torr: "0.1"
+kind: request
+name: Post
+http:
+  method: POST
+  url: "{{ baseUrl }}/items"
+  headers:
+    X-Shared: old
+  body:
+    json:
+      service: torr
+      stage: 2
+"#,
+            Path::new("req.yaml"),
+        )
+        .unwrap();
+
+        let overrides = BTreeMap::from([
+            ("http.url".to_string(), json!("{{ baseUrl }}/echo")),
+            ("headers.x-shared".to_string(), json!("new")),
+            ("query.verbose".to_string(), json!(true)),
+            ("body.json.nested.token".to_string(), json!("{{ tok }}")),
+        ]);
+        req.apply_with_overrides(&overrides).unwrap();
+
+        let mut resolver = VarResolver::default();
+        resolver.set_var("baseUrl", json!("http://127.0.0.1:9000"));
+        resolver.set_var("tok", json!("abc-123"));
+        resolver.set_var("count", json!(42));
+
+        let json_vars = resolver.vars_as_json();
+        assert_eq!(json_vars.get("count"), Some(&json!(42)));
+
+        let resolved = req.resolve(&resolver, None).unwrap();
+        assert_eq!(resolved.url, "http://127.0.0.1:9000/echo");
+        assert_eq!(
+            resolved.headers.get("x-shared").map(String::as_str),
+            Some("new")
+        );
+        assert!(!resolved.headers.contains_key("X-Shared"));
+        assert_eq!(
+            resolved.query.get("verbose").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            resolved.body,
+            Some(ResolvedBody::Json(json!({
+                "service": "torr",
+                "stage": 2,
+                "nested": { "token": "abc-123" }
+            })))
+        );
+
+        let bad_path = BTreeMap::from([("unknown.field".to_string(), json!("x"))]);
+        assert!(matches!(
+            req.apply_with_overrides(&bad_path),
+            Err(SpecError::Validation { .. })
+        ));
+
+        let bad_intermediate = BTreeMap::from([("body.json.stage.sub".to_string(), json!("x"))]);
+        assert!(matches!(
+            req.apply_with_overrides(&bad_intermediate),
+            Err(SpecError::Validation { .. })
         ));
     }
 }

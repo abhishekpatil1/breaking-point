@@ -1,13 +1,14 @@
 //! YAML loading, `x-*` extension extraction, workspace discovery, and validation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 
 use crate::error::SpecError;
 use crate::types::{
-    AssertionSpec, EnvSpec, ExecutorSpec, FieldMatcher, LoadSpec, RequestSpec, WorkspaceSpec,
+    AssertionSpec, EnvSpec, ExecutorSpec, FieldMatcher, FlowSpec, HttpRequestSpec, LoadSpec,
+    RequestSpec, WorkspaceSpec,
 };
 
 const SUPPORTED_SPEC_VERSION: &str = "0.1";
@@ -111,6 +112,21 @@ pub fn parse_load_spec_str(raw: &str, path: &Path) -> Result<LoadSpec, SpecError
     Ok(spec)
 }
 
+/// Loads and validates a multi-step flow spec (`*.flow.yaml`).
+pub fn load_flow(path: &Path) -> Result<FlowSpec, SpecError> {
+    let raw = read_file_to_string(path)?;
+    parse_flow_str(&raw, path)
+}
+
+/// Parses and validates a multi-step flow spec from a YAML string.
+pub fn parse_flow_str(raw: &str, path: &Path) -> Result<FlowSpec, SpecError> {
+    let (mut spec, extensions): (FlowSpec, _) = parse_yaml_with_extensions(raw, path)?;
+    spec.extensions = extensions;
+    validate_header(&spec.torr, &spec.kind, "flow", &spec.name, path)?;
+    validate_flow(&spec, path)?;
+    Ok(spec)
+}
+
 fn read_file_to_string(path: &Path) -> Result<String, SpecError> {
     std::fs::read_to_string(path).map_err(|source| SpecError::Io {
         path: path.to_path_buf(),
@@ -210,19 +226,25 @@ fn is_valid_http_method_token(method: &str) -> bool {
 }
 
 fn validate_request(spec: &RequestSpec, path: &Path) -> Result<(), SpecError> {
-    if !is_valid_http_method_token(&spec.http.method) {
+    validate_http_request(&spec.http, path)?;
+    validate_assertions(&spec.assert, path)?;
+    validate_extract(&spec.extract, path)
+}
+
+fn validate_http_request(http: &HttpRequestSpec, path: &Path) -> Result<(), SpecError> {
+    if !is_valid_http_method_token(&http.method) {
         return Err(SpecError::InvalidMethod {
             path: path.to_path_buf(),
-            method: spec.http.method.clone(),
+            method: http.method.clone(),
         });
     }
-    if spec.http.url.trim().is_empty() {
+    if http.url.trim().is_empty() {
         return Err(SpecError::Validation {
             path: path.to_path_buf(),
             message: "http.url must not be empty".to_string(),
         });
     }
-    if let Some(body) = &spec.http.body {
+    if let Some(body) = &http.body {
         let count = usize::from(body.json.is_some())
             + usize::from(body.text.is_some())
             + usize::from(body.form.is_some());
@@ -234,7 +256,7 @@ fn validate_request(spec: &RequestSpec, path: &Path) -> Result<(), SpecError> {
             });
         }
     }
-    if let Some(options) = &spec.http.options
+    if let Some(options) = &http.options
         && let Some(timeout) = options.timeout
         && timeout.as_std().is_zero()
     {
@@ -243,7 +265,11 @@ fn validate_request(spec: &RequestSpec, path: &Path) -> Result<(), SpecError> {
             message: "http.options.timeout must be greater than 0".to_string(),
         });
     }
-    for assertion in &spec.assert {
+    Ok(())
+}
+
+fn validate_assertions(assertions: &[AssertionSpec], path: &Path) -> Result<(), SpecError> {
+    for assertion in assertions {
         match assertion {
             AssertionSpec::Header(h) => validate_matchers(&h.header, path)?,
             AssertionSpec::Body(b) => validate_matchers(&b.body, path)?,
@@ -256,6 +282,91 @@ fn validate_request(spec: &RequestSpec, path: &Path) -> Result<(), SpecError> {
             AssertionSpec::Status(_) | AssertionSpec::Expr(_) => {}
         }
     }
+    Ok(())
+}
+
+fn validate_extract(extract: &BTreeMap<String, String>, path: &Path) -> Result<(), SpecError> {
+    for (key, expr) in extract {
+        if key.trim().is_empty() {
+            return Err(SpecError::Validation {
+                path: path.to_path_buf(),
+                message: "extract variable name must not be empty".to_string(),
+            });
+        }
+        if expr.trim().is_empty() {
+            return Err(SpecError::Validation {
+                path: path.to_path_buf(),
+                message: format!("extract expression for '{key}' must not be empty"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_flow(spec: &FlowSpec, path: &Path) -> Result<(), SpecError> {
+    if spec.steps.is_empty() {
+        return Err(SpecError::Validation {
+            path: path.to_path_buf(),
+            message: "steps must contain at least one entry".to_string(),
+        });
+    }
+
+    let mut seen_ids = BTreeSet::new();
+    for (idx, step) in spec.steps.iter().enumerate() {
+        if let Some(id) = &step.id {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                return Err(SpecError::Validation {
+                    path: path.to_path_buf(),
+                    message: format!("step {} id must not be empty", idx + 1),
+                });
+            }
+            if !seen_ids.insert(trimmed.to_string()) {
+                return Err(SpecError::Validation {
+                    path: path.to_path_buf(),
+                    message: format!("duplicate step id '{trimmed}'"),
+                });
+            }
+        }
+
+        let step_label = step.display_id(idx);
+        match (&step.request_ref, &step.request) {
+            (Some(req_ref), None) => {
+                if req_ref.as_os_str().is_empty() {
+                    return Err(SpecError::Validation {
+                        path: path.to_path_buf(),
+                        message: format!("step '{step_label}' ref must not be empty"),
+                    });
+                }
+            }
+            (None, Some(inline)) => {
+                validate_http_request(&inline.http, path)?;
+                validate_assertions(&inline.assert, path)?;
+                validate_extract(&inline.extract, path)?;
+            }
+            _ => {
+                return Err(SpecError::Validation {
+                    path: path.to_path_buf(),
+                    message: format!(
+                        "step '{step_label}' must specify exactly one of 'ref' or 'request'"
+                    ),
+                });
+            }
+        }
+
+        for key in step.with.keys() {
+            if key.trim().is_empty() {
+                return Err(SpecError::Validation {
+                    path: path.to_path_buf(),
+                    message: format!("step '{step_label}' 'with' override key must not be empty"),
+                });
+            }
+        }
+
+        validate_assertions(&step.assert, path)?;
+        validate_extract(&step.extract, path)?;
+    }
+
     Ok(())
 }
 

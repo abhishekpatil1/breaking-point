@@ -1,0 +1,24 @@
+torr: "0.1"
+kind: flow
+name: Httpbin echo chain
+description: Chains a GET request into a POST request via extracted variables
+tags:
+  - smoke
+  - demo
+  - flow
+steps:
+  - id: fetch_tag
+    ref: ../requests/get-httpbin.req.yaml
+    extract:
+      echoedTag: 'res.body.headers["X-Test"]'
+    assert:
+      - 'res.status == 200'
+      - 'res.headers["content-type"].contains("application/json")'
+  - id: echo_post
+    ref: ../requests/post-httpbin.req.yaml
+    with:
+      body.json.service: "{{ echoedTag }}"
+    assert:
+      - 'res.status == 200'
+      - 'res.body.json.service == vars.echoedTag'
+      - 'res.body.json.stage == 2'

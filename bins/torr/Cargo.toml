@@ -19,6 +19,11 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+torr-expr.workspace = true
 torr-load.workspace = true
 torr-metrics.workspace = true
 torr-spec.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+torr-testbench.workspace = true

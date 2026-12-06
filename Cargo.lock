@@ -1549,9 +1549,11 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+ "torr-expr",
  "torr-load",
  "torr-metrics",
  "torr-spec",
+ "torr-testbench",
 ]
 
 [[package]]

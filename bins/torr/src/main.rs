@@ -7,6 +7,7 @@ mod cmd;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use torr_expr::ExprError;
 use torr_load::LoadError;
 use torr_spec::SpecError;
 
@@ -25,7 +26,7 @@ struct Cli {
 enum Command {
     /// Send a single ad-hoc HTTP request and print status, latency, and response body.
     Send(cmd::send::SendArgs),
-    /// Execute a declarative `.req.yaml` file and verify assertions.
+    /// Execute a declarative `.req.yaml` or `.flow.yaml` file and verify assertions.
     Run(cmd::run::RunArgs),
     /// Run a load test against a `.req.yaml` or `.load.yaml` specification.
     Load(cmd::load::LoadArgs),
@@ -47,7 +48,13 @@ async fn main() -> ExitCode {
             Ok(outcome) if outcome.passed => ExitCode::SUCCESS,
             Ok(_) => ExitCode::from(1),
             Err(err) => {
-                let code = if err.chain().any(|cause| cause.is::<SpecError>()) {
+                let code = if err.chain().any(|cause| {
+                    cause.is::<SpecError>()
+                        || matches!(
+                            cause.downcast_ref::<ExprError>(),
+                            Some(ExprError::Compile { .. })
+                        )
+                }) {
                     10
                 } else {
                     12

@@ -4,11 +4,14 @@
 
 pub mod error;
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::body::Bytes;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, Method};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
@@ -116,6 +119,16 @@ struct WorkResponse {
     delay_ms: f64,
 }
 
+#[derive(Debug, Serialize)]
+struct EchoResponse {
+    ok: bool,
+    token: &'static str,
+    method: String,
+    headers: BTreeMap<String, String>,
+    query: BTreeMap<String, String>,
+    json: serde_json::Value,
+}
+
 /// Spawns the `torr-testbench` server on [`TestbenchConfig::bind_addr`].
 pub async fn spawn(config: TestbenchConfig) -> Result<TestbenchHandle, TestbenchError> {
     config.validate()?;
@@ -139,6 +152,7 @@ pub async fn spawn(config: TestbenchConfig) -> Result<TestbenchHandle, Testbench
         .route("/", get(handle_request))
         .route("/health", get(handle_request))
         .route("/work", get(handle_request))
+        .route("/echo", get(handle_echo).post(handle_echo))
         .with_state(state);
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -180,5 +194,35 @@ async fn handle_request(State(state): State<Arc<TestbenchState>>) -> Json<WorkRe
         ok: true,
         stalled,
         delay_ms: delay.as_secs_f64() * 1000.0,
+    })
+}
+
+async fn handle_echo(
+    method: Method,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+    body: Bytes,
+) -> Json<EchoResponse> {
+    let mut normalized_headers = BTreeMap::new();
+    for (name, val) in &headers {
+        normalized_headers.insert(
+            name.as_str().to_ascii_lowercase(),
+            val.to_str().unwrap_or("<non-utf8>").to_string(),
+        );
+    }
+
+    let json = if body.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null)
+    };
+
+    Json(EchoResponse {
+        ok: true,
+        token: "tok_torr_42",
+        method: method.as_str().to_string(),
+        headers: normalized_headers,
+        query,
+        json,
     })
 }

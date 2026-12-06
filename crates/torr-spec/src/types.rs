@@ -338,3 +338,80 @@ pub enum ExecutorSpec {
         graceful_stop: Option<DurationSpec>,
     },
 }
+
+/// Declarative multi-step request chain specification (`*.flow.yaml`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlowSpec {
+    /// Spec version (`"0.1"`).
+    pub torr: String,
+    /// Resource kind (`"flow"`).
+    pub kind: String,
+    /// Flow display name.
+    pub name: String,
+    /// Optional human-readable description.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Searchable classification tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Flow-scoped default variables.
+    #[serde(default)]
+    pub vars: BTreeMap<String, serde_json::Value>,
+    /// Ordered sequence of request steps executed in this flow.
+    pub steps: Vec<FlowStepSpec>,
+    /// Preserved top-level `x-*` extension keys.
+    #[serde(skip)]
+    pub extensions: BTreeMap<String, serde_json::Value>,
+}
+
+/// One execution step inside a [`FlowSpec`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlowStepSpec {
+    /// Optional unique step identifier within the flow.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Optional display name for this step.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Path reference to a `*.req.yaml` file (mutually exclusive with `request`).
+    #[serde(rename = "ref", default)]
+    pub request_ref: Option<PathBuf>,
+    /// Inline HTTP request definition (mutually exclusive with `ref`).
+    #[serde(default)]
+    pub request: Option<InlineRequestSpec>,
+    /// Per-step request field overrides applied before variable interpolation.
+    #[serde(default)]
+    pub with: BTreeMap<String, serde_json::Value>,
+    /// Variable extractions evaluated via CEL against the step response.
+    #[serde(default)]
+    pub extract: BTreeMap<String, String>,
+    /// Assertions evaluated for this step.
+    #[serde(default)]
+    pub assert: Vec<AssertionSpec>,
+}
+
+impl FlowStepSpec {
+    /// Returns the step `id` when defined, or a deterministic `step-<N>` label.
+    #[must_use]
+    pub fn display_id(&self, index: usize) -> String {
+        self.id
+            .clone()
+            .unwrap_or_else(|| format!("step-{}", index + 1))
+    }
+}
+
+/// Inline request payload inside a [`FlowStepSpec`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InlineRequestSpec {
+    /// HTTP transport configuration.
+    pub http: HttpRequestSpec,
+    /// Assertions verified on the inline request response.
+    #[serde(default)]
+    pub assert: Vec<AssertionSpec>,
+    /// Variable extractions evaluated against the inline request response.
+    #[serde(default)]
+    pub extract: BTreeMap<String, String>,
+}

@@ -1,6 +1,7 @@
 //! Layered variable interpolation, secret resolution, and request resolution.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -8,18 +9,20 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 
 use crate::error::SpecError;
 use crate::types::{
-    ApiKeyLocation, AssertionSpec, AuthSpec, EnvSpec, RequestSpec, WorkspaceDefaults, WorkspaceSpec,
+    ApiKeyLocation, AssertionSpec, AuthSpec, BodySpec, EnvSpec, RequestSpec, WorkspaceDefaults,
+    WorkspaceSpec,
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
 /// Variable and secret context used to interpolate request templates.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VarResolver {
     /// Resolved plain variables.
     pub vars: BTreeMap<String, String>,
     /// Resolved secret values indexed by secret key name (referenced as `secrets.<key>`).
     pub secrets: BTreeMap<String, String>,
+    typed_vars: BTreeMap<String, serde_json::Value>,
 }
 
 impl VarResolver {
@@ -35,13 +38,13 @@ impl VarResolver {
 
         if let Some(ws) = workspace {
             for (k, v) in &ws.vars {
-                resolver.vars.insert(k.clone(), value_to_string(v));
+                resolver.set_var(k.clone(), v.clone());
             }
         }
 
         if let Some(env_spec) = env {
             for (k, v) in &env_spec.vars {
-                resolver.vars.insert(k.clone(), value_to_string(v));
+                resolver.set_var(k.clone(), v.clone());
             }
             for (k, uri) in &env_spec.secrets {
                 resolver.secrets.insert(k.clone(), resolve_secret_uri(uri)?);
@@ -49,10 +52,31 @@ impl VarResolver {
         }
 
         for (k, v) in overrides {
-            resolver.vars.insert(k.clone(), v.clone());
+            resolver.set_var(k.clone(), serde_json::Value::String(v.clone()));
         }
 
         Ok(resolver)
+    }
+
+    /// Inserts or overwrites a variable for both template interpolation and CEL `vars.*` scope.
+    pub fn set_var(&mut self, name: impl Into<String>, value: serde_json::Value) {
+        let key = name.into();
+        self.vars.insert(key.clone(), value_to_string(&value));
+        self.typed_vars.insert(key, value);
+    }
+
+    /// Returns all resolved variables as JSON values for CEL `vars.*` evaluation.
+    #[must_use]
+    pub fn vars_as_json(&self) -> BTreeMap<String, serde_json::Value> {
+        let mut out = BTreeMap::new();
+        for (k, str_val) in &self.vars {
+            let val = match self.typed_vars.get(k) {
+                Some(typed) if value_to_string(typed) == *str_val => typed.clone(),
+                _ => serde_json::Value::String(str_val.clone()),
+            };
+            out.insert(k.clone(), val);
+        }
+        out
     }
 
     /// Resolves a `secret://<scheme>/<target>` URI into its plaintext secret value.
@@ -211,6 +235,78 @@ pub struct ResolvedRequest {
 }
 
 impl RequestSpec {
+    /// Applies per-step `with:` field overrides onto this request template before interpolation.
+    pub fn apply_with_overrides(
+        &mut self,
+        overrides: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), SpecError> {
+        for (raw_key, val) in overrides {
+            let trimmed = raw_key.trim();
+            if trimmed == "http.url" {
+                let url = value_to_string(val);
+                if val.is_null() || url.trim().is_empty() {
+                    return Err(with_validation_err("http.url override must not be empty"));
+                }
+                self.http.url = url;
+                continue;
+            }
+            if trimmed == "http.method" {
+                let method = value_to_string(val);
+                if val.is_null() || method.trim().is_empty() {
+                    return Err(with_validation_err(
+                        "http.method override must not be empty",
+                    ));
+                }
+                self.http.method = method;
+                continue;
+            }
+
+            let rest = trimmed.strip_prefix("http.").unwrap_or(trimmed);
+            if let Some(header_name) = rest.strip_prefix("headers.") {
+                if header_name.trim().is_empty() {
+                    return Err(with_validation_err(
+                        "header override name must not be empty",
+                    ));
+                }
+                insert_header_case_insensitive(
+                    &mut self.http.headers,
+                    header_name.to_string(),
+                    value_to_string(val),
+                );
+            } else if let Some(query_key) = rest.strip_prefix("query.") {
+                if query_key.trim().is_empty() {
+                    return Err(with_validation_err(
+                        "query parameter override key must not be empty",
+                    ));
+                }
+                self.http
+                    .query
+                    .insert(query_key.to_string(), value_to_string(val));
+            } else if rest == "body.text" {
+                self.http.body = Some(BodySpec {
+                    json: None,
+                    text: Some(value_to_string(val)),
+                    form: None,
+                });
+            } else if rest == "body.json" {
+                self.http.body = Some(BodySpec {
+                    json: Some(val.clone()),
+                    text: None,
+                    form: None,
+                });
+            } else if let Some(json_path) = rest.strip_prefix("body.json.") {
+                apply_json_body_override(&mut self.http.body, json_path, val.clone())?;
+            } else if let Some(form_key) = rest.strip_prefix("body.form.") {
+                apply_form_body_override(&mut self.http.body, form_key, val)?;
+            } else {
+                return Err(with_validation_err(format!(
+                    "unsupported 'with' override path '{raw_key}'"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Interpolates templates and merges workspace defaults into a [`ResolvedRequest`].
     pub fn resolve(
         &self,
@@ -339,4 +435,89 @@ fn insert_header_case_insensitive(
         headers.remove(&old);
     }
     headers.insert(key, value);
+}
+
+fn with_validation_err(message: impl Into<String>) -> SpecError {
+    SpecError::Validation {
+        path: PathBuf::from("with"),
+        message: message.into(),
+    }
+}
+
+fn apply_json_body_override(
+    body_slot: &mut Option<BodySpec>,
+    json_path: &str,
+    value: serde_json::Value,
+) -> Result<(), SpecError> {
+    if json_path.is_empty() || json_path.split('.').any(|seg| seg.trim().is_empty()) {
+        return Err(with_validation_err(format!(
+            "invalid body.json override path 'body.json.{json_path}'"
+        )));
+    }
+
+    let body = body_slot.get_or_insert_with(|| BodySpec {
+        json: Some(serde_json::Value::Object(serde_json::Map::new())),
+        text: None,
+        form: None,
+    });
+
+    if body.text.is_some() || body.form.is_some() {
+        return Err(with_validation_err(
+            "cannot apply 'body.json.*' override to a non-JSON body",
+        ));
+    }
+
+    let root = body
+        .json
+        .get_or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    set_nested_json_path(root, json_path, value)
+}
+
+fn set_nested_json_path(
+    root: &mut serde_json::Value,
+    path: &str,
+    value: serde_json::Value,
+) -> Result<(), SpecError> {
+    let mut current = root;
+    let segments: Vec<&str> = path.split('.').collect();
+    for (idx, segment) in segments.iter().enumerate() {
+        let map = current.as_object_mut().ok_or_else(|| {
+            with_validation_err(format!(
+                "intermediate value before '{segment}' in 'body.json.{path}' is not a JSON object"
+            ))
+        })?;
+        if idx + 1 == segments.len() {
+            map.insert((*segment).to_string(), value);
+            return Ok(());
+        }
+        current = map
+            .entry((*segment).to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    }
+    Ok(())
+}
+
+fn apply_form_body_override(
+    body_slot: &mut Option<BodySpec>,
+    form_key: &str,
+    val: &serde_json::Value,
+) -> Result<(), SpecError> {
+    if form_key.trim().is_empty() {
+        return Err(with_validation_err(
+            "form override field name must not be empty",
+        ));
+    }
+    let body = body_slot.get_or_insert_with(|| BodySpec {
+        json: None,
+        text: None,
+        form: Some(BTreeMap::new()),
+    });
+    if body.json.is_some() || body.text.is_some() {
+        return Err(with_validation_err(
+            "cannot apply 'body.form.*' override to a non-form body",
+        ));
+    }
+    let form = body.form.get_or_insert_with(BTreeMap::new);
+    form.insert(form_key.to_string(), value_to_string(val));
+    Ok(())
 }
