@@ -22,3 +22,4 @@ torr-spec.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+torr-testbench.workspace = true

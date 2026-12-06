@@ -1,14 +1,16 @@
-//! Additive HDR histogram metrics and load-summary aggregation for Torr.
+//! Additive HDR histogram metrics, load summaries, and generator Trust Score evaluation.
 
 #![forbid(unsafe_code)]
 
 pub mod error;
 pub mod histogram;
 pub mod summary;
+pub mod trust;
 
 pub use error::MetricsError;
 pub use histogram::{LatencyHistogram, LatencySummaryMs};
 pub use summary::{LoadSummary, MetricsCollector, RequestSample};
+pub use trust::{TrustInputs, TrustLevel, TrustReport, evaluate_trust};
 
 #[cfg(test)]
 mod tests {
@@ -50,8 +52,8 @@ mod tests {
 
         shard_a.merge(&shard_b).unwrap();
 
-        let expected = combined.finalize(Duration::from_secs(10));
-        let merged = shard_a.finalize(Duration::from_secs(10));
+        let expected = combined.finalize(Duration::from_secs(10), None);
+        let merged = shard_a.finalize(Duration::from_secs(10), None);
         assert_eq!(merged, expected);
         assert_eq!(merged.total, 101);
         assert_eq!(merged.ok, 100);
@@ -87,11 +89,62 @@ mod tests {
             .record_sample(sample_ms(40, None, Some("timeout")))
             .unwrap();
 
-        let summary = collector.finalize(Duration::from_secs(2));
+        let trust = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 0.4,
+            mean_latency_ms: 26.0,
+            total_iterations: 2,
+            dropped_iterations: 0,
+        });
+        let summary = collector.finalize(Duration::from_secs(2), Some(trust));
         let json = serde_json::to_string_pretty(&summary).unwrap();
         let decoded: LoadSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, summary);
         assert!((decoded.rps - 1.0).abs() < 1e-6);
         assert!((decoded.error_rate - 0.5).abs() < 1e-6);
+        assert_eq!(decoded.trust.unwrap().level, TrustLevel::Green);
+    }
+
+    #[test]
+    fn trust_evaluation_detects_green_amber_and_red() {
+        let green = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 0.5,
+            mean_latency_ms: 20.0,
+            total_iterations: 1000,
+            dropped_iterations: 0,
+        });
+        assert_eq!(green.level, TrustLevel::Green);
+        assert!(green.reasons.is_empty());
+
+        let amber_lag = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 3.5,
+            mean_latency_ms: 100.0,
+            total_iterations: 1000,
+            dropped_iterations: 0,
+        });
+        assert_eq!(amber_lag.level, TrustLevel::Amber);
+
+        let amber_drop = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 0.2,
+            mean_latency_ms: 50.0,
+            total_iterations: 1000,
+            dropped_iterations: 1,
+        });
+        assert_eq!(amber_drop.level, TrustLevel::Amber);
+
+        let red_lag = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 18.0,
+            mean_latency_ms: 50.0,
+            total_iterations: 1000,
+            dropped_iterations: 0,
+        });
+        assert_eq!(red_lag.level, TrustLevel::Red);
+
+        let red_drops = evaluate_trust(&TrustInputs {
+            schedule_lag_p99_ms: 0.3,
+            mean_latency_ms: 50.0,
+            total_iterations: 90,
+            dropped_iterations: 10,
+        });
+        assert_eq!(red_drops.level, TrustLevel::Red);
     }
 }

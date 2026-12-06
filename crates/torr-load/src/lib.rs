@@ -5,11 +5,13 @@
 pub mod closed_loop;
 pub mod config;
 pub mod error;
+pub mod open_loop;
 pub mod request;
 
 pub use closed_loop::run_closed_loop;
-pub use config::ClosedLoopConfig;
+pub use config::{ClosedLoopConfig, OpenLoopConfig};
 pub use error::LoadError;
+pub use open_loop::run_open_loop;
 pub use request::{PreparedRequest, build_http_client, execute_prepared};
 
 #[cfg(test)]

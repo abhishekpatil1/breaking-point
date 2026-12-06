@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::MetricsError;
 use crate::histogram::{LatencyHistogram, LatencySummaryMs};
+use crate::trust::TrustReport;
 
 /// Single request timing and outcome sample emitted by a load worker.
 #[derive(Debug, Clone)]
@@ -41,9 +42,9 @@ pub struct LoadSummary {
     pub rps: f64,
     /// Iterations dropped due to generator VU capacity saturation.
     pub dropped_iterations: u64,
-    /// Headline latency summary in milliseconds.
+    /// Headline latency summary in milliseconds (CO-corrected when open-loop).
     pub latency_ms: LatencySummaryMs,
-    /// Raw service-time latency summary in milliseconds.
+    /// Raw service-time latency summary in milliseconds (`done - actual_start`).
     pub service_latency_ms: LatencySummaryMs,
     /// Scheduler dispatch lag summary in milliseconds (present for open-loop runs).
     pub schedule_lag_ms: Option<LatencySummaryMs>,
@@ -51,6 +52,8 @@ pub struct LoadSummary {
     pub status_counts: BTreeMap<u16, u64>,
     /// Count of transport errors grouped by error message.
     pub error_counts: BTreeMap<String, u64>,
+    /// Measurement reliability trust report (present for open-loop runs).
+    pub trust: Option<TrustReport>,
 }
 
 /// Accumulates request samples and dropped-iteration counters for a shard or full run.
@@ -154,7 +157,7 @@ impl MetricsCollector {
 
     /// Produces a finalized [`LoadSummary`] over `elapsed`.
     #[must_use]
-    pub fn finalize(&self, elapsed: Duration) -> LoadSummary {
+    pub fn finalize(&self, elapsed: Duration, trust: Option<TrustReport>) -> LoadSummary {
         let duration_secs = elapsed.as_secs_f64();
         let rps = if duration_secs > 0.0 {
             self.total as f64 / duration_secs
@@ -182,6 +185,7 @@ impl MetricsCollector {
                 .then(|| self.schedule_lag.summary_ms()),
             status_counts: self.status_counts.clone(),
             error_counts: self.error_counts.clone(),
+            trust,
         }
     }
 }

@@ -8,6 +8,8 @@ Update `[Unreleased]` in the same branch/PR as any user-visible change.
 ## [Unreleased]
 
 ### Added
+- `crates/torr-testbench` deterministic HTTP calibration server (`axum`) with configurable base latency and periodic stall injection.
+- Open-loop arrival-rate load executor (`torr load --rate <RPS> [--max-vus <N>]`, `constant-arrival-rate`) with coordinated-omission (`done - intended_start`) accounting, generator Trust Score (`green`/`amber`/`red`), and `co_accuracy` calibration tests.
 - `crates/torr-metrics` HDR histogram wrapper (`LatencyHistogram`, additive merging, `LoadSummary` JSON output).
 - `crates/torr-load` closed-loop load engine (`run_closed_loop`, connection pooling, `mpsc` metric aggregation, `CancellationToken` graceful stop) and `torr load` CLI command (`examples/demo/load/smoke.load.yaml`).
 - Cargo workspace layout with `crates/torr-spec` (`torr.yaml`, `*.env.yaml`, `*.req.yaml`, `*.load.yaml`, strict `deny_unknown_fields` + `x-*` preservation, layered `{{ var }}` & `secret://env/` resolution) and `bins/torr`.

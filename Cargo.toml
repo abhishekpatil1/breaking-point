@@ -4,6 +4,7 @@ members = [
     "crates/torr-spec",
     "crates/torr-metrics",
     "crates/torr-load",
+    "crates/torr-testbench",
     "bins/torr",
 ]
 
@@ -19,6 +20,7 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 anyhow = "1"
+axum = "0.8"
 base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
@@ -34,3 +36,4 @@ tokio-util = "0.7"
 torr-load = { path = "crates/torr-load" }
 torr-metrics = { path = "crates/torr-metrics" }
 torr-spec = { path = "crates/torr-spec" }
+torr-testbench = { path = "crates/torr-testbench" }

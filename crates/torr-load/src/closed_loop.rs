@@ -107,5 +107,5 @@ pub async fn run_closed_loop(
         .await
         .map_err(|err| LoadError::AggregatorJoin(err.to_string()))??;
 
-    Ok(collector.finalize(elapsed))
+    Ok(collector.finalize(elapsed, None))
 }
