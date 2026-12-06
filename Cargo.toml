@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
     "crates/torr-spec",
+    "crates/torr-metrics",
+    "crates/torr-load",
     "bins/torr",
 ]
 
@@ -18,12 +20,17 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"
+bytes = "1"
 clap = { version = "4", features = ["derive"] }
+hdrhistogram = "7"
 humantime = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = "0.7"
+torr-load = { path = "crates/torr-load" }
+torr-metrics = { path = "crates/torr-metrics" }
 torr-spec = { path = "crates/torr-spec" }

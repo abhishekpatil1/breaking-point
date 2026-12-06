@@ -7,6 +7,7 @@ mod cmd;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use torr_load::LoadError;
 use torr_spec::SpecError;
 
 #[derive(Parser, Debug)]
@@ -26,6 +27,8 @@ enum Command {
     Send(cmd::send::SendArgs),
     /// Execute a declarative `.req.yaml` file and verify assertions.
     Run(cmd::run::RunArgs),
+    /// Run a load test against a `.req.yaml` or `.load.yaml` specification.
+    Load(cmd::load::LoadArgs),
 }
 
 #[tokio::main]
@@ -45,6 +48,24 @@ async fn main() -> ExitCode {
             Ok(_) => ExitCode::from(1),
             Err(err) => {
                 let code = if err.chain().any(|cause| cause.is::<SpecError>()) {
+                    10
+                } else {
+                    12
+                };
+                eprintln!("error: {err:#}");
+                ExitCode::from(code)
+            }
+        },
+        Command::Load(args) => match cmd::load::execute(&args).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                let code = if err.chain().any(|cause| {
+                    cause.is::<SpecError>()
+                        || matches!(
+                            cause.downcast_ref::<LoadError>(),
+                            Some(LoadError::RequestBuild(_))
+                        )
+                }) {
                     10
                 } else {
                     12

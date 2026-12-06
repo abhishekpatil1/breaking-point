@@ -1,0 +1,12 @@
+torr: "0.1"
+kind: load
+name: Demo smoke load
+environment: local
+scenarios:
+  get_demo:
+    run: requests/get-httpbin.req.yaml
+    weight: 100
+executor:
+  type: constant-vus
+  vus: 5
+  duration: 5s

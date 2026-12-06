@@ -8,6 +8,8 @@ Update `[Unreleased]` in the same branch/PR as any user-visible change.
 ## [Unreleased]
 
 ### Added
+- `crates/torr-metrics` HDR histogram wrapper (`LatencyHistogram`, additive merging, `LoadSummary` JSON output).
+- `crates/torr-load` closed-loop load engine (`run_closed_loop`, connection pooling, `mpsc` metric aggregation, `CancellationToken` graceful stop) and `torr load` CLI command (`examples/demo/load/smoke.load.yaml`).
 - Cargo workspace layout with `crates/torr-spec` (`torr.yaml`, `*.env.yaml`, `*.req.yaml`, `*.load.yaml`, strict `deny_unknown_fields` + `x-*` preservation, layered `{{ var }}` & `secret://env/` resolution) and `bins/torr`.
 - Declarative functional execution command `torr run <file.req.yaml> [--env <name>] [--var KEY=VALUE] [--json]` with status, header, JSONPath body, and expression assertions.
 - Demo workspace under `examples/demo/`.

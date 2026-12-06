@@ -1,0 +1,19 @@
+[package]
+name = "torr-metrics"
+description = "Additive HDR histogram aggregation and load metrics summaries for Torr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hdrhistogram.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
