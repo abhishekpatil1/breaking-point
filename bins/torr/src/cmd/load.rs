@@ -1,17 +1,23 @@
 //! Load testing CLI command (`torr load`).
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Args;
 use tokio_util::sync::CancellationToken;
-use torr_load::{ClosedLoopConfig, OpenLoopConfig, run_closed_loop, run_open_loop};
+use torr_load::{
+    ClosedLoopConfig, OpenLoopConfig, run_closed_loop, run_closed_loop_with_progress,
+    run_open_loop, run_open_loop_with_progress,
+};
 use torr_metrics::{LoadSummary, TrustLevel};
 use torr_spec::{ExecutorSpec, find_workspace_root, load_load_spec};
 
 use crate::cmd::run::resolve_request_file;
+use crate::tui::{DashboardState, run_tui_loop, should_enable_tui};
 
 const DEFAULT_VUS: u32 = 1;
 const DEFAULT_MAX_VUS: u32 = 64;
@@ -41,9 +47,12 @@ pub struct LoadArgs {
     /// Variable override in `KEY=VALUE` format (repeatable, highest precedence).
     #[arg(long = "var", value_name = "KEY=VALUE")]
     pub vars: Vec<String>,
-    /// Emit machine-readable JSON output.
+    /// Emit machine-readable JSON output (disables live terminal dashboard).
     #[arg(long)]
     pub json: bool,
+    /// Disable the live interactive terminal dashboard and print summary lines only.
+    #[arg(long = "no-tui")]
+    pub no_tui: bool,
 }
 
 enum LoadMode {
@@ -164,20 +173,75 @@ pub async fn execute(args: &LoadArgs) -> Result<()> {
         }
     });
 
-    let (mode_label, summary) = match &mode {
-        LoadMode::Closed(cfg) => (
-            format!("closed-loop vus={}", cfg.vus),
-            run_closed_loop(Arc::new(resolved), *cfg, cancel).await?,
-        ),
+    let (mode_label, target_duration) = match &mode {
+        LoadMode::Closed(cfg) => (format!("closed-loop vus={}", cfg.vus), cfg.duration),
         LoadMode::Open(cfg) => (
             format!(
                 "open-loop rate={:.1}/s max_vus={}",
                 cfg.rate_per_sec, cfg.max_vus
             ),
-            run_open_loop(Arc::new(resolved), *cfg, cancel).await?,
+            cfg.duration,
         ),
     };
-    signal_task.abort();
+
+    let use_tui = should_enable_tui(args.json, args.no_tui, std::io::stdout().is_terminal());
+
+    let summary = if use_tui {
+        let target_url = resolved.url.clone();
+        let initial_state = DashboardState::new(
+            profile_name.clone(),
+            mode_label.clone(),
+            target_url,
+            target_duration,
+        );
+        let (snapshot_tx, snapshot_rx) = tokio::sync::watch::channel(None);
+        let done = Arc::new(AtomicBool::new(false));
+        let load_done = Arc::clone(&done);
+        let load_cancel = cancel.clone();
+        let req_arc = Arc::new(resolved);
+
+        struct DoneOnDrop(Arc<AtomicBool>);
+        impl Drop for DoneOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let load_handle = tokio::spawn(async move {
+            let _guard = DoneOnDrop(load_done);
+            match mode {
+                LoadMode::Closed(cfg) => {
+                    run_closed_loop_with_progress(req_arc, cfg, load_cancel, Some(snapshot_tx))
+                        .await
+                }
+                LoadMode::Open(cfg) => {
+                    run_open_loop_with_progress(req_arc, cfg, load_cancel, Some(snapshot_tx)).await
+                }
+            }
+        });
+
+        let tui_done = Arc::clone(&done);
+        let tui_cancel = cancel.clone();
+        let tui_handle = tokio::task::spawn_blocking(move || {
+            run_tui_loop(initial_state, snapshot_rx, tui_done, tui_cancel)
+        });
+
+        let tui_result = tui_handle.await.context("TUI task panicked")?;
+        if tui_result.is_err() {
+            cancel.cancel();
+        }
+        let load_result = load_handle.await.context("load executor task panicked")?;
+        signal_task.abort();
+        tui_result?;
+        load_result?
+    } else {
+        let summary = match mode {
+            LoadMode::Closed(cfg) => run_closed_loop(Arc::new(resolved), cfg, cancel).await?,
+            LoadMode::Open(cfg) => run_open_loop(Arc::new(resolved), cfg, cancel).await?,
+        };
+        signal_task.abort();
+        summary
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&summary)?);

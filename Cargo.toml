@@ -26,8 +26,10 @@ base64 = "0.22"
 bytes = "1"
 cel = { version = "0.12", features = ["json"] }
 clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
 hdrhistogram = "7"
 humantime = "2"
+ratatui = "0.29"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
