@@ -1,0 +1,22 @@
+/target
+.torr/
+*.swp
+.DS_Store
+
+# Local secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+secrets.local
+
+# Local dev orchestration scripts (machine-specific)
+tools/
+
+# Internal planning, strategy & learning notes (kept local)
+docs/01-gap-analysis.md
+docs/02-licensing.md
+docs/05-lld.md
+docs/06-roadmap.md
+docs/07-risks-and-decisions.md
+docs/08-learning-guide-and-rust-path.md
